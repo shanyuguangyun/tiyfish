@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>小游戏预览</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  #stage { width: 390px; height: 844px; overflow: hidden; }
+  #c { width: 390px; height: 844px; display: block; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<script>
+  // 微信小游戏 API 的最小浏览器垫片，仅用于本地预览
+  const W = 390, H = 844;
+  const canvas = document.getElementById('c');
+  const rawCtx = canvas.getContext('2d');
+  const listeners = { start: [], end: [] };
+  const imgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  window.wx = {
+    createCanvas: () => canvas,
+    getSystemInfoSync: () => ({ windowWidth: W, windowHeight: H, pixelRatio: 1 }),
+    onWindowResize: () => {},
+    createImage: () => {
+      const img = new Image();
+      Object.defineProperty(img, 'src', {
+        set(v) { imgSrcDesc.set.call(img, v.charAt(0) === '/' ? v : '/' + v); },
+        get() { return imgSrcDesc.get.call(img); },
+      });
+      return img;
+    },
+    getStorageSync: () => '',
+    setStorageSync: () => {},
+    removeStorageSync: () => {},
+    onTouchStart: (cb) => listeners.start.push(cb),
+    onTouchEnd: (cb) => listeners.end.push(cb),
+  };
+  function emit(phase, x, y) {
+    const e = { changedTouches: [{ clientX: x, clientY: y }] };
+    listeners[phase].forEach((cb) => cb(e));
+  }
+  function local(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+  }
+  canvas.addEventListener('mousedown', (e) => { const p = local(e); emit('start', p.x, p.y); });
+  canvas.addEventListener('mouseup', (e) => { const p = local(e); emit('end', p.x, p.y); });
+  // 供截图脚本调用的点击辅助
+  window.__tap = (x, y) => { emit('start', x, y); emit('end', x, y); };
+</script>
+<script type="module">
+  import { state } from '../js/core/GameState.js';
+  import { Game } from '../js/core/Game.js';
+  state.save.seenIntro = true;
+  const game = new Game();
+  game.run();
+  window.__game = game;
+  window.__state = state;
+  window.__err = '';
+  window.addEventListener('error', (e) => { window.__err = (e.message || '') + ' @' + (e.filename || '') + ':' + (e.lineno || ''); });
+
+  const dbg = document.createElement('pre');
+  dbg.id = 'dbg';
+  dbg.style.cssText = 'position:fixed;left:0;bottom:0;color:#0f0;font:10px monospace;z-index:9;display:none';
+  document.body.appendChild(dbg);
+  setInterval(() => {
+    const s = game.scene;
+    dbg.textContent = JSON.stringify({
+      scene: state.currentScene, view: s && s.view, phase: s && s.phase,
+      charX: s && s.char && Math.round(s.char.x), charY: s && s.char && Math.round(s.char.y),
+      dir: s && s.char && s.char.dir, arrived: s && s.char && s.char.arrived,
+      pending: s && s.pendingSpot, ready: s && s._readySpot && s._readySpot(),
+      action: s && s.action && s.action.type, at: s && s.action && s.action.t,
+      chopCount: s && s.chopCount, digCount: s && s.digCount,
+      soil: s && s.soil && Math.round(s.soil.life),
+      hook: s && s.hook && { st: s.hook.state, t: +s.hook.tension.toFixed(2), hold: s.hook.holding, doneT: s.hook.doneT, q: s.hook.quality },
+      castPoint: s && s.castPoint, depth: s && s.depth,
+      bait: s && s.bait, rebait: s && s.rebait && s.rebait.target, baitOpen: s && s.baitOpen, bucketOpen: s && s.bucketOpen,
+      bucket: state.save.bucket && state.save.bucket.length,
+      inv: state.save.inventory, stamina: state.stamina, money: state.money,
+      rod: state.save.equipped.rod, toast: game.toast.msg, err: window.__err,
+    });
+  }, 100);
+
+  const q = new URLSearchParams(location.search);
+  const scene = q.get('scene');
+  const pump = (frames) => { for (let i = 0; i < frames; i++) game._update(); game._render(); };
+
+  const SAMPLE_FISH = [
+    { id: 'crucian', name: '鲫鱼', weight: 0.6, pricePerJin: 8, color: '#c8b27a' },
+    { id: 'carp', name: '鲤鱼', weight: 4.2, pricePerJin: 7, color: '#b8863a' },
+    { id: 'grass_carp', name: '草鱼', weight: 6.8, pricePerJin: 8, color: '#8f9a6a' },
+    { id: 'catfish', name: '鲶鱼', weight: 5.5, pricePerJin: 18, color: '#5a5f5a' },
+    { id: 'big_carp', name: '大鲤鱼', weight: 11.3, pricePerJin: 7, color: '#c0602a' },
+    { id: 'mandarin', name: '鳜鱼', weight: 1.9, pricePerJin: 30, color: '#7a6a4a' },
+  ];
+
+  setTimeout(() => {
+    if (scene === 'pond') {
+      game.switchScene('pond');
+      const s = game.scene;
+      const b = s._bg(W, H);
+      const fx = +(q.get('fx') || 0.55), fy = +(q.get('fy') || 0.58);
+      state.save.inventory.bait = { earthworm: 3, grass: 2 };
+      if (q.get('rod') === '1') {
+        state.save.equipped.rod = { kind: 'rod', type: 'bamboo', name: '竹竿', pull: 3.9, quality: 1.3 };
+        state.save.equipped.line = { kind: 'line', type: 'thin', name: '细线', pull: 2.6 };
+      }
+      s.bait = q.get('bait') || 'earthworm';
+      if (q.get('bait') === 'none') s.bait = 'none';
+      if (q.get('cap') === '20') state.save.inventory.box = 1;
+      else if (q.get('cap') === '12') state.save.inventory.bucket = 1;
+      const bn = +(q.get('bucket') || 0);
+      if (bn > 0) {
+        // gen=1：循环铺满任意条数（用来看 12 / 20 条鱼桶排布）
+        state.save.bucket = q.get('gen') === '1'
+          ? Array.from({ length: bn }, (_, i) => ({ ...SAMPLE_FISH[i % SAMPLE_FISH.length], weight: Math.round((0.4 + i * 0.37) * 10) / 10 }))
+          : SAMPLE_FISH.slice(0, Math.min(bn, SAMPLE_FISH.length)).map((f) => ({ ...f }));
+      }
+      const phase = q.get('phase');
+      if (phase) {
+        s.char.x = b.dx + fx * b.dw;
+        s.char.y = b.dy + 0.862 * b.dh;
+        s.char.stop();
+        s.char.setDir('up');
+        s.castPoint = { x: b.dx + fx * b.dw, y: b.dy + fy * b.dh };
+        s.depth = Math.max(0, Math.min(1, (0.770 - fy) / (0.770 - 0.405)));
+        s.phase = phase;
+        s.fish = { id: 'carp', name: '鲤鱼', weight: 4.2, pull: 5.5, color: '#d98a3a', pricePerJin: 7, value: 29.4 };
+        s.fishPull = 5.5; s.gearPull = 3.2;
+        s.tension = +(q.get('tension') || 0.62);
+        s.progress = +(q.get('progress') || 0.5);
+        s.holding = q.get('holding') === '1';
+        s.surge = q.get('surge') === '1' ? 80 : 0;
+        s.surgeTimer = 999999; s.biteTimer = 999999; s.biteWindow = 99999;
+        s.castT = +(q.get('castT') || 0);
+        s.landT = +(q.get('landT') || 0);
+        s.reelT = +(q.get('reelt') || 0.3);
+        s.caughtFish = s.fish;
+        if (phase === 'fight' || phase === 'waiting' || phase === 'bite' || phase === 'caught') {
+          s.char.setPose(phase === 'caught' ? 'hold' : 'fight', 0);
+        }
+      }
+      if (q.get('rebait')) s._chooseBait(q.get('rebait'));
+      if (q.get('baitopen') === '1') s.baitOpen = true;
+      if (q.get('bucketopen') === '1') { s.bucketOpen = true; if (q.get('phase') === 'waiting') s.phase = 'waiting'; }
+      // zoom=N：以猫为中心放大画面，只看角色动作细节（仅预览用）
+      const zoom = +(q.get('zoom') || 0);
+      if (zoom > 0 && s.char) {
+        canvas.style.transformOrigin = `${s.char.x}px ${s.char.y - 30}px`;
+        canvas.style.transform = `scale(${zoom})`;
+      }
+      pump(+(q.get('frames') || 0));
+    } else if (scene) {
+      game.switchScene(scene);
+      const s = game.scene;
+      state.save.inventory.bait = { earthworm: 3, grass: 2 };
+      const act = q.get('act');
+      if (act && s && s._pt) {
+        if (act === 'chop') { const p = s._pt(0.24, 0.66); s.char.x = p.x; s.char.y = p.y; s.char.stop(); s.pendingSpot = 'bamboo'; s.activeSpot = 'bamboo'; s._startChop(); }
+        else if (act === 'dig') { const p = s._pt(0.48, 0.672); s.char.x = p.x; s.char.y = p.y; s.char.stop(); s.pendingSpot = 'field'; s.activeSpot = 'field'; s._startDig(); }
+        else if (act === 'home') { const p = s._pt(0.816, 0.592); s.char.x = p.x; s.char.y = p.y; s.char.stop(); s.pendingSpot = 'house'; s.activeSpot = 'house'; s._startHome(); }
+        else if (act === 'tofield') { const p = s._pt(0.48, 0.672); s.char.moveTo(p.x, p.y); s.pendingSpot = 'field'; s.activeSpot = 'field'; }
+        else if (act === 'tohouse') { const p = s._pt(0.816, 0.592); s.char.moveTo(p.x, p.y); s.pendingSpot = 'house'; s.activeSpot = 'house'; }
+        // repeat=N：先完整做完 N 次，再开始下一次，用来看多刀/多铲进度
+        const rep = +(q.get('repeat') || 0);
+        for (let i = 0; i < rep; i++) {
+          pump(60);
+          if (act === 'chop') s._startChop();
+          else if (act === 'dig') s._startDig();
+        }
+      }
+      const view = q.get('view');
+      if (q.get('money')) state.save.money = +q.get('money');
+      if (view) {
+        s.view = view;
+        if (view === 'hook' && s._startHook) {
+          state.save.inventory.bamboo = 1;
+          state.save.inventory.line = 1;
+          s._startHook();
+          if (q.get('hookt')) {
+            s.hook.tension = +q.get('hookt');
+            s.hook.holding = q.get('hold') === '1';
+            s.hook.shake = Math.min(1, s.hook.tension);
+          }
+          if (q.get('hookdone')) {
+            s.hook.state = q.get('hookdone');
+            s.hook.doneT = 30;
+            s.hook.quality = q.get('q') || 'perfect';
+          }
+        }
+      }
+      pump(+(q.get('frames') || 0));
+    }
+  }, 900);
+</script>
+</body>
+</html>

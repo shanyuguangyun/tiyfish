@@ -1,0 +1,5 @@
+images_backup_old/
+*.miora
+.DS_Store
+node_modules/
+*.log
